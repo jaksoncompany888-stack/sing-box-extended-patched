@@ -267,7 +267,13 @@ func (s *Server) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 				return
 			}
 		} else {
-			payload, err = io.ReadAll(io.LimitReader(request.Body, int64(scMaxEachPostBytes)+1))
+			limit := int64(scMaxEachPostBytes) + 1
+			if request.ContentLength > 0 && request.ContentLength <= limit {
+				payload = make([]byte, request.ContentLength)
+				_, err = io.ReadFull(request.Body, payload)
+			} else {
+				payload, err = io.ReadAll(io.LimitReader(request.Body, limit))
+			}
 		}
 		if len(payload) > scMaxEachPostBytes {
 			s.logger.ErrorContext(request.Context(), "Too large upload. scMaxEachPostBytes is set to ", scMaxEachPostBytes, "but request size exceed it. Adjust scMaxEachPostBytes on the server to be at least as large as client.")

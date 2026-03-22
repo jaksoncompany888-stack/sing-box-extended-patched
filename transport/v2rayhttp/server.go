@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/tls"
@@ -49,9 +48,7 @@ func NewServer(ctx context.Context, logger logger.ContextLogger, options option.
 		tlsConfig: tlsConfig,
 		logger:    logger,
 		handler:   handler,
-		h2Server: &http2.Server{
-			IdleTimeout: time.Duration(options.IdleTimeout),
-		},
+		h2Server: &http2.Server{},
 		host:    options.Host,
 		path:    options.Path,
 		method:  options.Method,
@@ -146,7 +143,11 @@ func (s *Server) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		s.handler.NewConnectionEx(request.Context(), conn, source, M.Socksaddr{}, N.OnceClose(func(it error) {
 			close(done)
 		}))
-		<-done
+		select {
+		case <-done:
+		case <-request.Context().Done():
+			conn.Close()
+		}
 		conn.CloseWrapper()
 	}
 }
