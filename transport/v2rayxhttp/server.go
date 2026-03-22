@@ -83,6 +83,27 @@ func NewServer(ctx context.Context, logger logger.ContextLogger, options option.
 			Handler: server,
 		}
 	}
+	// Periodic cleanup of dead sessions from sync.Map
+	go func() {
+		ticker := time.NewTicker(5 * time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				now := time.Now().Unix()
+				server.sessions.Range(func(key, value any) bool {
+					session := value.(*httpSession)
+					if session.isFullyConnected.Done() && now-session.lastActivity > 300 {
+						server.sessions.Delete(key)
+						session.uploadQueue.Close()
+					}
+					return true
+				})
+			}
+		}
+	}()
 	return server, nil
 }
 
@@ -291,6 +312,7 @@ func (s *Server) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 			writer.WriteHeader(http.StatusInternalServerError)
 			return
 		}
+		currentSession.lastActivity = time.Now().Unix()
 		err = currentSession.uploadQueue.Push(Packet{
 			Payload: payload,
 			Seq:     seq,
@@ -404,6 +426,7 @@ func (s *Server) upsertSession(sessionId string) *httpSession {
 	session := &httpSession{
 		uploadQueue:      NewUploadQueue(s.options.GetNormalizedScMaxBufferedPosts()),
 		isFullyConnected: done.New(),
+		lastActivity:     time.Now().Unix(),
 	}
 	s.sessions.Store(sessionId, session)
 	shouldReap := done.New()

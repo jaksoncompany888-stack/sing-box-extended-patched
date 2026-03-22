@@ -15,6 +15,7 @@ type httpSession struct {
 	// after the client connects, this becomes "done" and the session lives as
 	// long as the GET request.
 	isFullyConnected *done.Instance
+	lastActivity     int64 // unix timestamp of last activity
 }
 
 func parseXForwardedFor(header http.Header) []net.Address {
