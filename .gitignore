@@ -21,3 +21,8 @@
 CLAUDE.md
 AGENTS.md
 /.claude/
+
+# Local patched binaries (~57 MB each) — rebuild from the tagged commit, keep out of git
+sing-box-patched-*
+sing-box-v*-patched
+*.bin

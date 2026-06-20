@@ -86,6 +86,21 @@ go func() {
 
 Running on **4 production servers** (Moscow relay + NL / DE exits + sandbox) continuously since **23 Mar 2026**. The fix is what keeps a 3911 MB VPS alive under XHTTP load without the OOM killer ever firing.
 
+## 🧪 Why not a newer base? (the `v1e` experiment, Jun 2026)
+
+We tried rebasing onto a newer **`1.13.12-extended-2.4.1`** core (plus REALITY) — call it `v1e` — expecting upstream to have closed the leak. It hadn't. Per-connection memory hygiene got **worse**:
+
+| | **`v1c`** (this fork) | **`v1e`** (`1.13.12-extended-2.4.1` + REALITY) |
+| --- | --- | --- |
+| RAM per live connection | **~0.26 MB** | **~3.0 MB** |
+| Daily RSS peak | 693 MB @ ~1840 streams (full load) | 614 MB @ ~150–185 streams (~10× lighter) |
+| TCP sockets (CLOSE_WAIT / FD) | clean | clean |
+| Our reaper + pre-alloc patches | ✅ | ❌ — revision `d174962a`, not `1c59e82b` |
+
+The newer core is a **different fork** without our 5-minute session reaper, and REALITY layers per-session crypto state on top. TCP sockets still close fine — it's the XHTTP/REALITY **session memory** that isn't reclaimed in proportion to load.
+
+> Field observation across two relays under *different* live load, not a controlled benchmark — but the direction is unambiguous. **`v1c` stays on the high-load exits.**
+
 ## 📥 Install (prebuilt binary, linux/amd64)
 
 ```bash
