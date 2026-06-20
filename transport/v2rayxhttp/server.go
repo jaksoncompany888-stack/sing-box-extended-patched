@@ -37,6 +37,8 @@ import (
 
 var _ adapter.V2RayServerTransport = (*Server)(nil)
 
+const xhttpFullyConnectedSessionIdleTimeout = 5 * time.Minute
+
 type Server struct {
 	ctx         context.Context
 	logger      logger.ContextLogger
@@ -87,7 +89,29 @@ func NewServer(ctx context.Context, logger logger.ContextLogger, options option.
 			Handler: server,
 		}
 	}
+	go server.cleanupFullyConnectedIdleSessions(ctx)
 	return server, nil
+}
+
+func (s *Server) cleanupFullyConnectedIdleSessions(ctx context.Context) {
+	ticker := time.NewTicker(xhttpFullyConnectedSessionIdleTimeout)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			now := time.Now().Unix()
+			s.sessions.Range(func(key, value any) bool {
+				session := value.(*httpSession)
+				if session.isFullyConnected.Done() && now-session.lastActivity.Load() > int64(xhttpFullyConnectedSessionIdleTimeout/time.Second) {
+					s.sessions.Delete(key)
+					session.uploadQueue.Close()
+				}
+				return true
+			})
+		}
+	}
 }
 
 func (s *Server) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
@@ -193,6 +217,7 @@ func (s *Server) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 				Reader:         request.Body,
 				ResponseWriter: writer,
 			}
+			currentSession.lastActivity.Store(time.Now().Unix())
 			err = currentSession.uploadQueue.Push(Packet{
 				Reader: httpSC,
 			})
@@ -308,6 +333,7 @@ func (s *Server) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 			writer.WriteHeader(http.StatusInternalServerError)
 			return
 		}
+		currentSession.lastActivity.Store(time.Now().Unix())
 		err = currentSession.uploadQueue.Push(Packet{
 			Payload: payload,
 			Seq:     seq,
@@ -426,6 +452,7 @@ func (s *Server) upsertSession(sessionId string) *httpSession {
 		uploadQueue:      NewUploadQueue(s.options.GetNormalizedScMaxBufferedPosts()),
 		isFullyConnected: done.New(),
 	}
+	session.lastActivity.Store(time.Now().Unix())
 	s.sessions.Store(sessionId, session)
 	shouldReap := done.New()
 	go func() {
