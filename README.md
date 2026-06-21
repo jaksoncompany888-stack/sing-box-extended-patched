@@ -4,15 +4,16 @@
 
 <p align="center">
 A drop-in patched build of <a href="https://github.com/shtorm-7/sing-box-extended">sing-box-extended</a> that kills the XHTTP / HTTP-2 memory leak —
-<br>battle-tested on production anti-DPI relays since March 2026.
+<br>battle-tested since March 2026 on a working VPN with 100+ real users.
 </p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/sing--box-v1.13.2--extended-1f6feb">
   <img src="https://img.shields.io/badge/platform-linux%2Famd64-lightgrey">
+  <img src="https://img.shields.io/badge/prod%20users-100%2B-success">
+  <img src="https://img.shields.io/badge/field%20tested-3%20months-success">
   <img src="https://img.shields.io/badge/memory%20leak-↓%208×-brightgreen">
   <img src="https://img.shields.io/badge/stream%20CANCEL-744%2Fhr%20→%200-success">
-  <img src="https://img.shields.io/badge/status-production%20tested-success">
   <br>
   <img src="https://img.shields.io/github/v/release/jaksoncompany888-stack/sing-box-extended-patched?label=release&color=blue">
   <img src="https://img.shields.io/github/downloads/jaksoncompany888-stack/sing-box-extended-patched/total?label=downloads&color=blueviolet">
@@ -84,7 +85,9 @@ go func() {
 
 ## 📊 Production track record
 
-Running on **4 production servers** (Moscow relay + NL / DE exits + sandbox) continuously since **23 Mar 2026**. The fix is what keeps a 3911 MB VPS alive under XHTTP load without the OOM killer ever firing.
+Running continuously since **23 Mar 2026** on a real paid VPN service with **100+ users** and busy XHTTP relays. The patch has survived normal client churn — messaging apps, video, calls, app switching, reconnects — without relying on frequent emergency restarts to reclaim leaked XHTTP sessions.
+
+The important shape is the **sawtooth**: RSS rises under live connection load, then drops again after stale XHTTP sessions are swept. The bad shape is a high RSS plateau after the connection count has already fallen.
 
 ## 🧪 Why not a newer base? (the `v1e` experiment, Jun 2026)
 
@@ -100,6 +103,23 @@ We tried rebasing onto a newer **`1.13.12-extended-2.4.1`** core (plus REALITY) 
 The newer core is a **different fork** without our 5-minute session reaper, and REALITY layers per-session crypto state on top. TCP sockets still close fine — it's the XHTTP/REALITY **session memory** that isn't reclaimed in proportion to load.
 
 > Field observation across two relays under *different* live load, not a controlled benchmark — but the direction is unambiguous. **`v1c` stays on the high-load exits.**
+
+## 🧭 Field note: REALITY + XHTTP + mobile clients
+
+In June 2026 we also tested newer `1.13.12-extended-2.4.1` builds with **REALITY + XHTTP**. The server process itself did not crash: no OOM, no panic, no systemd restart. But one mobile client stack repeatedly disconnected during app switching.
+
+What we observed on the wire:
+
+- TCP reached the server.
+- The client sent a TLS/REALITY ClientHello.
+- The connection closed before VLESS user auth.
+- Logs clustered around `CANCEL`, `client disconnected`, and `EOF` on the REALITY/XHTTP inbound.
+
+Moving the production client endpoint back to plain **TLS + XHTTP** stabilized the client while keeping the Kerno cleanup patch. So the current read is:
+
+- the cleanup patch fixes stale XHTTP memory retention;
+- the newer core may still be useful as a test base;
+- **REALITY + XHTTP + some mobile clients needs separate compatibility testing** before it belongs on high-load production exits.
 
 ## 📥 Install (prebuilt binary, linux/amd64)
 
