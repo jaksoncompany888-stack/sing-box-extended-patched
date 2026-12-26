@@ -68,6 +68,12 @@ func NewServer(ctx context.Context, logger logger.ContextLogger, options option.
 			ReadHeaderTimeout: time.Second * 4,
 			MaxHeaderBytes:    8192,
 			Protocols:         protocols,
+			// Advertise the RFC default 16 KiB HTTP/2 frame instead of Go's 1 MiB:
+			// stream-up clients (Happ/v2rayTun on iOS) otherwise reserve up to 512 KiB
+			// per upload stream and hit the ~50 MiB Network Extension limit.
+			HTTP2: &http.HTTP2Config{
+				MaxReadFrameSize: 16384,
+			},
 			BaseContext: func(net.Listener) context.Context {
 				return ctx
 			},

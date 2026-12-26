@@ -1,19 +1,17 @@
 <h1 align="center">🧩 sing-box-extended-patched</h1>
 
-<p align="center"><b>Stop your XHTTP relay from leaking memory.</b></p>
+<p align="center"><b>XHTTP memory-leak fix + 16 KiB HTTP/2 frames for iOS clients.</b></p>
 
 <p align="center">
-A drop-in patched build of <a href="https://github.com/shtorm-7/sing-box-extended">sing-box-extended</a> that kills the XHTTP / HTTP-2 memory leak —
-<br>battle-tested since March 2026 on a working VPN with 100+ real users.
+A small patch set on top of <a href="https://github.com/shtorm-7/sing-box-extended">sing-box-extended</a>.
+<br>In production since March 2026. Current build: <code>1.13.2-kerno</code>, live since 26 September 2026.
 </p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/sing--box-v1.13.2--extended-1f6feb">
   <img src="https://img.shields.io/badge/platform-linux%2Famd64-lightgrey">
-  <img src="https://img.shields.io/badge/prod%20users-100%2B-success">
-  <img src="https://img.shields.io/badge/field%20tested-3%20months-success">
-  <img src="https://img.shields.io/badge/memory%20leak-↓%208×-brightgreen">
-  <img src="https://img.shields.io/badge/stream%20CANCEL-744%2Fhr%20→%200-success">
+  <img src="https://img.shields.io/badge/in%20production-since%20Mar%202026-success">
+  <img src="https://img.shields.io/badge/HTTP%2F2%20frame-16%20KiB-brightgreen">
   <br>
   <img src="https://img.shields.io/github/v/release/jaksoncompany888-stack/sing-box-extended-patched?label=release&color=blue">
   <img src="https://img.shields.io/github/downloads/jaksoncompany888-stack/sing-box-extended-patched/total?label=downloads&color=blueviolet">
@@ -22,30 +20,30 @@ A drop-in patched build of <a href="https://github.com/shtorm-7/sing-box-extende
 
 ---
 
-## 🔥 The problem
+## Should you use this?
 
-The `XHTTP` / `v2ray-http` transport in upstream **sing-box-extended** leaks memory under real traffic:
+- **Starting fresh?** Use [upstream](https://github.com/shtorm-7/sing-box-extended). It fixed the XHTTP session leak in its own way and has moved far ahead of this base. We have not run the current upstream releases under our load.
+- **Upstream + iOS clients that switch themselves off?** Look at the [16 KiB frame change](#2-16-kib-http2-frames). Upstream `v1.14.10-extended-2.7.6` still leaves Go's 1 MiB default (checked 26 December 2026).
+- **Staying on the 1.13.2 base?** This build is what we run.
 
-- Dead `httpSession` entries pile up in `globalDialerMap` (a `sync.Map`) and are **never reaped**.
+## 1. XHTTP memory leak
+
+The `XHTTP` / `v2ray-http` transport in **sing-box-extended 1.13.2** (March 2026) leaked memory under real traffic:
+
+- Dead `httpSession` entries stay in the server's `sessions` map (a `sync.Map`) when the client disappears without closing the connection.
 - `ServeHTTP` blocks forever on `<-done` with no `select` on `context.Done()` — so a dead TCP peer **hangs a goroutine for good**.
 - `io.ReadAll`'s grow-and-copy churns the garbage collector on every upload chunk.
 
-On a busy relay the process climbs until the OOM killer (or a cron) **force-restarts it every ~15 minutes**, dropping every live connection — WhatsApp calls, video, the lot — and spraying `stream CANCEL` (744/hr measured).
+On our busy relay the process had to be restarted about every 15 minutes, dropping every live connection.
 
-## ✅ The fix
+Measured in March 2026, before and after:
 
-| Metric | Upstream `extended` | **Patched `v1c`** |
+| Metric | `extended` 1.13.2 | Patched |
 | --- | --- | --- |
-| Memory growth (NL exit, live traffic) | **~83 MB/hour** | **~10 MB/hour**  *(↓ ~8×)* |
-| Relay restart interval | every **~15 min** | **33 h+** and holding |
-| `stream CANCEL` storms | **744 / hour** | **0** |
-| DPI bypass, central Moscow on LTE | flaky | **stable** |
+| Memory growth, live traffic | ~83 MB/hour | ~10 MB/hour |
+| `stream CANCEL` in the log | 744 / hour | 0 |
 
-> Numbers are real production measurements taken while iterating the fix from `v1a → v1b → v1c`, not synthetic benchmarks.
-
-## 🩹 What's patched
-
-Four targeted changes, ~45 lines, zero behaviour change for healthy sessions:
+### What's patched
 
 1. **Goroutine leak on dead TCP** — `transport/v2rayhttp/server.go`
    `ServeHTTP` now `select`s on `request.Context().Done()` and closes the connection instead of hanging on `<-done` forever.
@@ -83,13 +81,39 @@ go func() {
 ```
 </details>
 
-## 📊 Production track record
+## 2. 16 KiB HTTP/2 frames
 
-Running continuously since **23 Mar 2026** on a real paid VPN service with **100+ users** and busy XHTTP relays. The patch has survived normal client churn — messaging apps, video, calls, app switching, reconnects — without relying on frequent emergency restarts to reclaim leaked XHTTP sessions.
+Added in `1.13.2-kerno`, `transport/v2rayxhttp/server.go`:
 
-The important shape is the **sawtooth**: RSS rises under live connection load, then drops again after stale XHTTP sessions are swept. The bad shape is a high RSS plateau after the connection count has already fallen.
+```go
+HTTP2: &http.HTTP2Config{
+    MaxReadFrameSize: 16384, // RFC default. Go's net/http advertises 1 MiB
+},
+```
 
-## 🧪 Why not a newer base? (the `v1e` experiment, Jun 2026)
+Go's server tells clients it accepts 1 MiB frames. Go-based clients (Xray core inside Happ, v2rayTun) then reserve up to 512 KiB for each `stream-up` upload. iOS gives a VPN extension roughly 50 MiB in total, so dozens of parallel uploads can use up a large part of it. When the limit is hit, iOS kills the tunnel and the VPN toggle flips off by itself.
+
+You can check any server: with this change its HTTP/2 `SETTINGS` frame carries `MAX_FRAME_SIZE = 16384`.
+
+**What we can't claim:** on the same day we also changed connection reuse on the client side, so we did not measure the effect of the frame size alone.
+
+## 📊 In production now
+
+Two busy nodes, 5-minute samples over about 36 hours, 25–26 December 2026:
+
+| Node | RAM per connection (median) | Peak RAM | Peak connections |
+| --- | --- | --- | --- |
+| Exit | 259 KB | 750 MB | 2,806 |
+| Relay | 158 KB | 746 MB | 5,420 |
+
+Memory follows load and drops back between peaks. It is not a perfect cure:
+
+- both nodes still get three planned restarts a day;
+- on the exit node a 2 GB memory guard fired once in about eight weeks, on 4 November 2026. We have not found the cause.
+
+## 🧪 Why not a newer base? (June 2026)
+
+> Historical note. Upstream has since rewritten its XHTTP server, so these numbers do not describe current upstream releases.
 
 We tried rebasing onto a newer **`1.13.12-extended-2.4.1`** core (plus REALITY) — call it `v1e` — expecting upstream to have closed the leak. It hadn't. Per-connection memory hygiene got **worse**:
 
@@ -102,7 +126,7 @@ We tried rebasing onto a newer **`1.13.12-extended-2.4.1`** core (plus REALITY) 
 
 The newer core is a **different fork** without our 5-minute session reaper, and REALITY layers per-session crypto state on top. TCP sockets still close fine — it's the XHTTP/REALITY **session memory** that isn't reclaimed in proportion to load.
 
-> Field observation across two relays under *different* live load, not a controlled benchmark — but the direction is unambiguous. **`v1c` stays on the high-load exits.**
+> Field observation across two relays under *different* live load, not a controlled benchmark. That is why we stayed on the 1.13.2 base.
 
 ## 🧭 Field note: REALITY + XHTTP + mobile clients
 
@@ -115,7 +139,7 @@ What we observed on the wire:
 - The connection closed before VLESS user auth.
 - Logs clustered around `CANCEL`, `client disconnected`, and `EOF` on the REALITY/XHTTP inbound.
 
-Moving the production client endpoint back to plain **TLS + XHTTP** stabilized the client while keeping the Kerno cleanup patch. So the current read is:
+Moving the production client endpoint back to plain **TLS + XHTTP** stabilized the client while keeping the cleanup patch. So the current read is:
 
 - the cleanup patch fixes stale XHTTP memory retention;
 - the newer core may still be useful as a test base;
@@ -125,30 +149,36 @@ Moving the production client endpoint back to plain **TLS + XHTTP** stabilized t
 
 ```bash
 # 1. Download
-wget https://github.com/jaksoncompany888-stack/sing-box-extended-patched/releases/download/v1.13.2-patched-v1c/sing-box-patched-v1c
+wget https://github.com/jaksoncompany888-stack/sing-box-extended-patched/releases/download/v1.13.2-kerno/sing-box-1.13.2-kerno-linux-amd64
 
-# 2. Verify integrity (release asset SHA-256)
-echo "86c9ae1d2e6c883249da78c832c148f93d30741e8390c985ddb0e072fdcf097f  sing-box-patched-v1c" | sha256sum -c
+# 2. Verify
+echo "79a87f8ab82435b4f448c4d43ed501afae7b836f40481add828eec76092a9295  sing-box-1.13.2-kerno-linux-amd64" | sha256sum -c
 
-# 3. Swap it in
+# 3. Back up, check your config with the new binary, then swap
+chmod +x sing-box-1.13.2-kerno-linux-amd64
+cp /usr/local/bin/sing-box /usr/local/bin/sing-box.bak
+./sing-box-1.13.2-kerno-linux-amd64 check -C /etc/sing-box/
 systemctl stop sing-box
-cp sing-box-patched-v1c /usr/local/bin/sing-box   # or /usr/bin/sing-box
-chmod +x /usr/local/bin/sing-box
+cp sing-box-1.13.2-kerno-linux-amd64 /usr/local/bin/sing-box
 systemctl start sing-box
 ```
 
-Deployed-binary MD5 `7f25392e4a5f679d8e0a045bea85bb94` — identical across all production servers.
+The previous build, `v1.13.2-patched-v1c` (leak fix only), is still in [Releases](https://github.com/jaksoncompany888-stack/sing-box-extended-patched/releases).
 
 ## 🔧 Build from source
+
+With **Go 1.26.1** this reproduces the release binary byte for byte (MD5 `47558366c79f49ca1c69043ea082133a`):
 
 ```bash
 git clone https://github.com/jaksoncompany888-stack/sing-box-extended-patched
 cd sing-box-extended-patched
-make            # see Makefile / .github/workflows/build.yml for tag flags
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOAMD64=v1 GOTOOLCHAIN=local go build -buildvcs=false -trimpath \
+  -tags "with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_acme,with_clash_api,with_tailscale,with_ccm,with_ocm,badlinkname,tfogo_checklinkname0" \
+  -ldflags "-s -w -checklinkname=0 -X github.com/sagernet/sing-box/constant.Version=1.13.2-kerno" \
+  -o sing-box ./cmd/sing-box
 ```
 
-**Base:** `sing-box-extended v1.13.2-extended-1.6.2` · **Go** 1.26.1 · linux/amd64
-**Build tags:** `with_gvisor with_quic with_dhcp with_wireguard with_utls with_acme with_clash_api with_tailscale with_ccm with_ocm`
+**Base:** `sing-box-extended v1.13.2-extended-1.6.2`
 
 ## 🧬 Lineage & credits
 
@@ -159,7 +189,3 @@ make            # see Makefile / .github/workflows/build.yml for tag flags
 ## 📜 License
 
 Inherits the upstream sing-box license — see [`LICENSE`](LICENSE).
-
----
-
-<p align="center"><sub>If this saved your relay from the OOM killer, drop a ⭐ — it helps others find the fix.</sub></p>
