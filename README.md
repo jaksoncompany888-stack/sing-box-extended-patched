@@ -4,12 +4,13 @@
 
 <p align="center">
 A small patch set on top of <a href="https://github.com/shtorm-7/sing-box-extended">sing-box-extended</a>.
-<br>In production since March 2026. Current build: <code>1.13.2-kerno</code>, live since 26 September 2026.
+<br>battle-tested since March 2026 on a working VPN with 100+ real users. Current build: <code>1.13.2-kerno</code>, live since 26 September 2026.
 </p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/sing--box-v1.13.2--extended-1f6feb">
   <img src="https://img.shields.io/badge/platform-linux%2Famd64-lightgrey">
+  <img src="https://img.shields.io/badge/prod%20users-100%2B-success">
   <img src="https://img.shields.io/badge/in%20production-since%20Mar%202026-success">
   <img src="https://img.shields.io/badge/HTTP%2F2%20frame-16%20KiB-brightgreen">
   <br>
@@ -98,6 +99,8 @@ You can check any server: with this change its HTTP/2 `SETTINGS` frame carries `
 **What we can't claim:** on the same day we also changed connection reuse on the client side, so we did not measure the effect of the frame size alone.
 
 ## 📊 In production now
+
+Running continuously since **23 Mar 2026** on a real paid VPN service with **100+ users** and busy XHTTP relays.
 
 Two busy nodes, 5-minute samples over about 36 hours, 25–26 December 2026:
 
