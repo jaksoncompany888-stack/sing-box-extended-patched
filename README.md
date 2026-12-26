@@ -4,7 +4,7 @@
 
 <p align="center">
 A small patch set on top of <a href="https://github.com/shtorm-7/sing-box-extended">sing-box-extended</a>.
-<br>battle-tested since March 2026 on a working VPN with 100+ real users. Current build: <code>1.13.2-kerno</code>, live since 26 September 2026.
+<br>battle-tested since March 2026 on a working VPN with 100+ real users. Current build: <code>1.13.2-kerno</code>.
 </p>
 
 <p align="center">
